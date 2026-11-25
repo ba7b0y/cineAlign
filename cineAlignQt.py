@@ -29,13 +29,13 @@ try:
     from PyQt5.QtWidgets import (
         QApplication, QMainWindow, QWidget, QLabel, QLineEdit, QPushButton,
         QVBoxLayout, QHBoxLayout, QGridLayout, QRadioButton, QButtonGroup,
-        QDoubleSpinBox, QSlider, QFileDialog, QGroupBox, QCheckBox,
+        QDoubleSpinBox, QSlider, QFileDialog, QGroupBox, QCheckBox, QComboBox,
         QSizePolicy, QMessageBox, QProgressBar, QPlainTextEdit, QScrollArea, QFrame)
 except ImportError:
     sys.exit("\ncineAlignQt: PyQt5 is not installed.\n         pip install PyQt5\n")
 
 import cineAlign as ca
-from sprocketDetectFast import sprocketDetectFast
+from sprocketDetectFast import sprocketDetectFast, normalize_film_format, FILM_S8, FILM_R8
 from shiftImg import shiftImg
 from readImage import readImage
 from getIndex import getIndex
@@ -47,7 +47,8 @@ if not all(hasattr(ca, n) for n in ("loadRoi", "saveRoi", "summaryLines", "progr
         or tuple(int(v) for v in str(getattr(ca, "VERSION", "0")).split(".")[:2]) < (2, 5):
     _old.append("cineAlign.py (the version that came with cineAlignQt is needed, found %s)"
                 % getattr(ca, "VERSION", "?"))
-if not all(n in inspect.signature(sprocketDetectFast).parameters for n in ("info", "hRef", "hBand")):
+if not all(n in inspect.signature(sprocketDetectFast).parameters
+           for n in ("info", "hRef", "hBand", "film_format")):
     _old.append("sprocketDetectFast.py (the version that came with cineAlignQt is needed)")
 if _old:
     sys.exit("\ncineAlignQt: older files in this folder -- please replace them with the ones "
@@ -69,6 +70,8 @@ COL_TORN = QColor(255, 150, 40)
 COL_NONE = QColor(235, 70, 70)
 COL_H = QColor(110, 180, 255)
 COL_HBAD = QColor(230, 90, 230)
+COL_R8GAP = QColor(180, 130, 255)
+COL_R8HOLE = QColor(255, 200, 120)
 OK_ROUTES = ("clean", "lower edge")
 
 def inv709(v):
@@ -286,13 +289,23 @@ class Canvas(QWidget):
                 p.drawRect(QRectF(rx0, ry0, rx1 - rx0, ry1 - ry0))
             if found:
                 ext = max(40.0, 0.06 * W * s)
-                edge = COL_TORN if d.get("route") == "lower edge" else COL_EDGE
+                r8 = d.get("film_format") == FILM_R8
+                edge = COL_TORN if d.get("route") == "lower edge" else (COL_R8GAP if r8 else COL_EDGE)
                 for row, c, st in ((d["lo"], edge, Qt.SolidLine), (d["hi"], edge, Qt.SolidLine),
                                    (d["center"], COL_CENTER, Qt.SolidLine)):
                     _x, sy = self.to_screen(0, row)
                     for cc, w in ((QColor(0, 0, 0), 3.0), (c, 1.4)):
                         p.setPen(QPen(cc, w, st))
                         p.drawLine(QPointF(rx0, sy), QPointF(rx1 + ext, sy))
+                if r8 and d.get("hole_upper_lo") is not None:
+                    for a, b in ((d["hole_upper_lo"], d["hole_upper_hi"]),
+                                 (d["hole_lower_lo"], d["hole_lower_hi"])):
+                        _xa, sya = self.to_screen(0, a)
+                        _xb, syb = self.to_screen(0, b)
+                        for cc, w in ((QColor(0, 0, 0), 3.0), (COL_R8HOLE, 1.0)):
+                            p.setPen(QPen(cc, w, Qt.DashLine))
+                            p.drawLine(QPointF(rx0, sya), QPointF(rx1, sya))
+                            p.drawLine(QPointF(rx0, syb), QPointF(rx1, syb))
                 if d.get("edge") is not None:
                     ra, rb = d.get("hrows") or (d["lo"], d["hi"])
                     sx, sya = self.to_screen(d["edge"] + 0.5, ra)
@@ -579,14 +592,16 @@ class RunWorker(QThread):
 class RefWorker(QThread):
     done = pyqtSignal(object)
 
-    def __init__(self, paths, roi):
+    def __init__(self, paths, roi, film_format=FILM_S8):
         super().__init__()
         self.paths, self.roi = paths, roi
+        self.film_format = film_format
         self.stop = False
 
     def run(self):
         try:
-            res = ca.measureEdgeRef(self.paths, self.roi, cancelled=lambda: self.stop)
+            res = ca.measureEdgeRef(self.paths, self.roi, cancelled=lambda: self.stop,
+                                    film_format=self.film_format)
         except Exception:
             res = (None, 0, 0)
         self.done.emit(res)
@@ -620,6 +635,7 @@ class Main(QMainWindow):
         self.scenes, self.mode = [], "flat"
         self.idx = 0
         self.roi = tuple(ca.ROI_DEFAULT)
+        self.film_format = FILM_S8
         self.rng = None
         self._cache = OrderedDict()
         self._pf = ThreadPoolExecutor(max_workers=3)
@@ -696,14 +712,25 @@ class Main(QMainWindow):
                                     f"{tuple(ca.ROI_DEFAULT)}.")
         self.btn_roi_def.clicked.connect(lambda: self._set_roi(ca.ROI_DEFAULT, save=True))
         gl.addWidget(self.btn_roi_def, 2, 0, 1, 2)
+        gl.addWidget(QLabel("film"), 2, 2)
+        self.cb_film = QComboBox()
+        self.cb_film.addItem("Super 8", FILM_S8)
+        self.cb_film.addItem("Regular 8", FILM_R8)
+        self.cb_film.setToolTip(
+            "Super 8: one perforation hole inside the search area; vertical\n"
+            "reference is the hole centre.\n"
+            "Regular 8: two holes visible in the search area; the reference is\n"
+            "the centre of the dark gap between the upper hole's bottom edge and\n"
+            "the lower hole's top edge.")
+        self.cb_film.currentIndexChanged.connect(self._film_changed)
+        gl.addWidget(self.cb_film, 2, 3)
         self.lbl_det = QLabel("–")
         self.lbl_det.setWordWrap(True)
         self.lbl_det.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         self.lbl_det.setMinimumHeight(6 * self.lbl_det.fontMetrics().lineSpacing())
         self.lbl_det.setToolTip("What the detection finds in this frame.\n"
-                                "clean: hole of the expected height, centre between its edges.\n"
-                                "lower edge: hole too large or torn -- centre from the lower edge\n"
-                                "and the nominal height.\n"
+                                "Super 8: clean hole, or lower edge if torn / too large.\n"
+                                "Regular 8: gap between two holes; centre is the gap mid-point.\n"
                                 "not found: the frame would stay unshifted.\n"
                                 "With horizontal alignment: the right hole edge, its normal position and\n"
                                 "the horizontal shift; discarded: further off than the search area is wide.")
@@ -851,7 +878,8 @@ class Main(QMainWindow):
             sp.setFocusPolicy(Qt.ClickFocus)
         self.ed_out.setFocusPolicy(Qt.ClickFocus)
         self.log.setFocusPolicy(Qt.ClickFocus)
-        self._edit_widgets = self.sp_roi + [self.btn_roi_def, self.cb_align, self.cb_horiz, self.ed_out]
+        self._edit_widgets = (self.sp_roi + [self.btn_roi_def, self.cb_film, self.cb_align,
+                                             self.cb_horiz, self.ed_out])
         self.canvas.setFocus()
 
     def eventFilter(self, obj, ev):
@@ -961,6 +989,7 @@ class Main(QMainWindow):
             self.canvas.z, self.canvas.pan = None, QPoint(0, 0)
             st = ca.loadAlign(path)
             self.href = st["edge_ref"]
+            self._set_film_format(st["film_format"], save=False)
             self._set_roi(st["roi"] or ca.ROI_DEFAULT, save=False, redraw=False)
             self._ref_roi = self.roi if self.href is not None else None
             self._roi_widgets()
@@ -993,7 +1022,8 @@ class Main(QMainWindow):
         lines = ca.summaryLines(self.tasks, self.scenes, empty, stale, self.mode,
                                 self.cb_align.isChecked(), roi=self.roi,
                                 frameRange=self._frame_range(),
-                                horizontal=self._horiz_on(), edgeRef=self.href)
+                                horizontal=self._horiz_on(), edgeRef=self.href,
+                                film_format=self.film_format)
         self.log.setPlainText("\n".join(lines))
 
     def _frame(self, i):
@@ -1042,7 +1072,8 @@ class Main(QMainWindow):
         det, shift = {}, (0, 0)
         hz = self._href_now()
         if search:
-            sx, sy = sprocketDetectFast(img, roi=self.roi, horizontal=hz is not None, hRef=hz, info=det)
+            sx, sy = sprocketDetectFast(img, roi=self.roi, horizontal=hz is not None, hRef=hz,
+                                        film_format=self.film_format, info=det)
             shift = (sx, sy if align else 0)
             self.plot.data[self.idx] = (int(sy) if align else None, det.get("route", "none"),
                                         int(shift[0]) if hz is not None else None,
@@ -1088,19 +1119,25 @@ class Main(QMainWindow):
             self.lbl_det.setStyleSheet("color: #8a9099")
             return
         if not d.get("found"):
-            self.lbl_det.setText("Hole not found in this frame -- it would stay unshifted."
-                                 + (f" (bright run of {d['size']} px, expected about {d['nominal']})"
-                                    if d.get("size") is not None else ""))
+            msg = "Hole not found in this frame -- it would stay unshifted."
+            if d.get("size") is not None:
+                msg += f" (bright run of {d['size']} px, expected about {d['nominal']})"
+            self.lbl_det.setText(msg)
             self.lbl_det.setStyleSheet("color: #eb4646")
             return
         torn = d["route"] == "lower edge"
+        r8 = d.get("film_format") == FILM_R8
+        if r8:
+            body = (f"Gap rows {d['lo']}\u2013{d['hi']} ({d['size']} px, nominal {d['nominal']})")
+        else:
+            body = (f"Hole rows {d['lo']}–{d['hi']} ({d['size']} px, nominal {d['nominal']})"
+                    f"{' -- too large, centre from the lower edge' if torn else ''}")
         self.lbl_det.setText(
-            f"Hole rows {d['lo']}–{d['hi']} ({d['size']} px, nominal {d['nominal']})"
-            f"{' -- too large, centre from the lower edge' if torn else ''}\n"
+            body + "\n"
             + (f"centre {d['center']}, image centre {H // 2}: shift {shift[1]:+d} px" if align
                else f"centre {d['center']} -- no vertical shift (switched off)")
             + self._h_text(d, shift, hz))
-        self.lbl_det.setStyleSheet("color: #ff9628" if torn else "")
+        self.lbl_det.setStyleSheet("color: #ff9628" if torn and not r8 else "")
 
     def _h_text(self, d, shift, hz):
         if not self._horiz_on():
@@ -1159,6 +1196,29 @@ class Main(QMainWindow):
         if save and self.input:
             self._ref_check()
 
+    def _set_film_format(self, fmt, save=False, redraw=False):
+        fmt = normalize_film_format(fmt)
+        self.film_format = fmt
+        idx = self.cb_film.findData(fmt)
+        if idx >= 0:
+            self.cb_film.blockSignals(True)
+            self.cb_film.setCurrentIndex(idx)
+            self.cb_film.blockSignals(False)
+        if save and self.input:
+            self.plot.data = {}
+            self.href, self._ref_roi = None, None
+            self._save_align()
+            self._show_plan()
+            self._ref_check()
+        if redraw and self.tasks:
+            self._redraw()
+
+    def _film_changed(self, _idx):
+        new = normalize_film_format(self.cb_film.currentData())
+        if new == self.film_format:
+            return
+        self._set_film_format(new, save=bool(self.input), redraw=True)
+
     def _horiz_on(self):
         return self.cb_horiz.isChecked()
 
@@ -1168,7 +1228,7 @@ class Main(QMainWindow):
     def _save_align(self):
         try:
             ca.saveRoi(self.input, self.roi, self.cb_horiz.isChecked(), self.href,
-                       vertical=self.cb_align.isChecked())
+                       vertical=self.cb_align.isChecked(), film_format=self.film_format)
         except (OSError, ValueError) as e:
             self.status.showMessage(f"search area not saved: {e}")
 
@@ -1193,7 +1253,7 @@ class Main(QMainWindow):
             return
         if self.href is not None and self._ref_roi == self.roi:
             return
-        self._ref = RefWorker([t[0] for t in self.tasks], self.roi)
+        self._ref = RefWorker([t[0] for t in self.tasks], self.roi, self.film_format)
         self._ref.done.connect(self._ref_done)
         self.btn_run.setEnabled(False)
         self.status.showMessage("measuring the normal position of the hole edge \u2026")
@@ -1204,7 +1264,7 @@ class Main(QMainWindow):
         worker, self._ref = self._ref, None
         worker.wait()
         self.btn_run.setEnabled(True)
-        if self._ref_again or worker.roi != self.roi:
+        if self._ref_again or worker.roi != self.roi or worker.film_format != self.film_format:
             self._ref_again = False
             self._ref_check()
             return
@@ -1233,7 +1293,7 @@ class Main(QMainWindow):
 
     def _roi_widgets(self):
         on = (self.cb_align.isChecked() or self._horiz_on()) and not self._running()
-        for wdg in self.sp_roi + [self.btn_roi_def]:
+        for wdg in self.sp_roi + [self.btn_roi_def, self.cb_film]:
             wdg.setEnabled(on)
 
     def _align_toggled(self, on):
@@ -1474,7 +1534,7 @@ class Main(QMainWindow):
                 QMessageBox.warning(self, "cineAlignQt", str(e))
                 return
             QApplication.restoreOverrideCursor()
-            todo = [t + [align, self.roi, hz] for t in tasks
+            todo = [t + [align, self.roi, hz, self.film_format] for t in tasks
                     if os.path.normcase(os.path.abspath(t[0])) in wanted]
             if not todo:
                 QMessageBox.information(self, "cineAlignQt", "No frame of the range is left in the "
@@ -1500,7 +1560,7 @@ class Main(QMainWindow):
             return
         fr = self._frame_range()
         lines = ca.summaryLines(tasks, scenes, empty, stale, mode, align, roi=self.roi, frameRange=fr,
-                                horizontal=horiz, edgeRef=hz)
+                                horizontal=horiz, edgeRef=hz, film_format=self.film_format)
         self.log.setPlainText("\n".join(lines))
         print("***** cineAlignQt %s" % VERSION)
         for line in lines:
@@ -1574,7 +1634,8 @@ class Main(QMainWindow):
         if not cancelled:
             ca.writeRunLog(info["out"], self.input, info["mode"], info["align"], info["scenes"],
                            done, errors, info["stale"], seconds, roi=info["roi"],
-                           frameRange=info["fr"], edgeRef=info["href"])
+                           frameRange=info["fr"], edgeRef=info["href"],
+                           film_format=self.film_format)
             self.log.appendPlainText(".... run log   : %s" % os.path.join(info["out"], ca.RUN_LOG))
         if errors:
             self.log.appendPlainText("***** failed files:")

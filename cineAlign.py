@@ -22,7 +22,7 @@ from multiprocessing.pool import ThreadPool
 
 time_msec = lambda: int(round(time.time() * 1000))
 
-from sprocketDetectFast import sprocketDetectFast
+from sprocketDetectFast import sprocketDetectFast, normalize_film_format, FILM_S8, FILM_R8
 from shiftImg           import shiftImg
 from listDirectory      import listDirectory
 from getIndex           import getIndex
@@ -74,7 +74,8 @@ def loadRoi(inputDir):
         return None
 
 def loadAlign(inputDir):
-    out = {'roi': None, 'vertical': None, 'horizontal': False, 'edge_ref': None}
+    out = {'roi': None, 'vertical': None, 'horizontal': False, 'edge_ref': None,
+           'film_format': FILM_S8}
     try:
         with open(roiPath(inputDir), encoding='utf-8') as fh:
             doc = json.load(fh)
@@ -85,16 +86,19 @@ def loadAlign(inputDir):
         ref = doc.get('edge_ref')
         if ref is not None and doc.get('edge_method') == EDGE_METHOD:
             out['edge_ref'] = float(ref)
+        out['film_format'] = normalize_film_format(doc.get('film_format', FILM_S8))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
     return out
 
-def saveRoi(inputDir, roi, horizontal=False, edgeRef=None, vertical=True):
+def saveRoi(inputDir, roi, horizontal=False, edgeRef=None, vertical=True,
+            film_format=FILM_S8):
     path = roiPath(inputDir)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'w', encoding='utf-8') as fh:
         json.dump({'vertical': bool(vertical),
                    'horizontal': bool(horizontal),
+                   'film_format': normalize_film_format(film_format),
                    'roi': [round(float(v), 4) for v in checkRoi(roi)],
                    'edge_ref': round(float(edgeRef), 2) if edgeRef is not None else None,
                    'edge_method': EDGE_METHOD}, fh, indent=1)
@@ -111,8 +115,10 @@ def edgeSamplePaths(imgPaths, samples=EDGE_SAMPLES):
         return list(mid)
     return [mid[int(round(k * (len(mid) - 1) / (samples - 1)))] for k in range(samples)]
 
-def measureEdgeRef(imgPaths, roi=None, samples=EDGE_SAMPLES, cancelled=None):
+def measureEdgeRef(imgPaths, roi=None, samples=EDGE_SAMPLES, cancelled=None,
+                   film_format=FILM_S8):
     roi = roi if roi is not None else ROI_DEFAULT
+    film_format = normalize_film_format(film_format)
     paths = edgeSamplePaths(imgPaths, samples)
 
     def one(p):
@@ -120,7 +126,8 @@ def measureEdgeRef(imgPaths, roi=None, samples=EDGE_SAMPLES, cancelled=None):
             return None
         try:
             info = {}
-            sprocketDetectFast(readImage(p), roi=roi, horizontal=True, info=info)
+            sprocketDetectFast(readImage(p), roi=roi, horizontal=True, info=info,
+                               film_format=film_format)
             return info.get('edge')
         except Exception:
             return None
@@ -144,6 +151,7 @@ def processImage(para):
     imgPath, outputName, lut, align = para[:4]
     roi = para[4] if len(para) > 4 and para[4] is not None else ROI_DEFAULT
     hRef = para[5] if len(para) > 5 else None
+    film_format = normalize_film_format(para[6] if len(para) > 6 else FILM_S8)
     horiz = hRef is not None
     search = align or horiz
 
@@ -154,7 +162,7 @@ def processImage(para):
             log = SHIFT_LOG
             info = {} if log is not None else None
             shiftX, shiftY = sprocketDetectFast(inputImg, roi=roi, horizontal=horiz, hRef=hRef,
-                                                info=info)
+                                                film_format=film_format, info=info)
             if not align:
                 shiftY = 0
             if log is not None:
@@ -360,16 +368,19 @@ def collectTasks(inputDir, outputDir, makeDirs=True, progress=None):
     return tasks, scenes, emptyDirs, stale, mode
 
 def summaryLines(tasks, scenes, emptyDirs, stale, mode, align, roi=None, frameRange=None,
-                 horizontal=False, edgeRef=None):
+                 horizontal=False, edgeRef=None, film_format=FILM_S8):
     hz = horizontal and edgeRef is not None
     what = ('align to sprocket hole, vertically and horizontally' if align and hz
             else 'align to sprocket hole, vertically' if align
             else 'align to sprocket hole, horizontally only' if hz
             else 'no alignment -- colour correction only')
+    film_format = normalize_film_format(film_format)
     out = ['.... mode      : %s' % ('scene folders' if mode == 'mirror' else 'flat directory'),
            '.... sprocket  : %s' % what]
     if align or horizontal:
         r = roi if roi is not None else ROI_DEFAULT
+        out.append('.... film      : %s%s' % (film_format,
+                   ' (two holes)' if film_format == FILM_R8 else ' (single hole)'))
         out.append('.... search    : left %.3f right %.3f top %.3f bottom %.3f%s'
                    % (r[0], r[1], r[2], r[3], '' if roi is not None else '  (default)'))
         if horizontal and edgeRef is not None:
@@ -419,7 +430,7 @@ def progressLine(done, total, seconds):
             f'{fps:5.1f} fps | Time left: {fTime} ({fTot})')
 
 def writeRunLog(outputDir, inputDir, mode, align, scenes, done, errors, stale, seconds,
-                roi=None, frameRange=None, edgeRef=None):
+                roi=None, frameRange=None, edgeRef=None, film_format=FILM_S8):
     hz = edgeRef is not None
     doc = {
         'cineAlign': VERSION,
@@ -429,6 +440,7 @@ def writeRunLog(outputDir, inputDir, mode, align, scenes, done, errors, stale, s
         'mode': 'scene folders' if mode == 'mirror' else 'flat directory',
         'sprocket_align': bool(align or hz),
         'vertical_align': bool(align),
+        'film_format': normalize_film_format(film_format) if (align or hz) else None,
         'search_area': ([round(float(v), 4) for v in (roi if roi is not None else ROI_DEFAULT)]
                         if (align or hz) else None),
         'horizontal_align': {'edge_ref_px': round(float(edgeRef), 2)} if hz else None,
@@ -497,17 +509,20 @@ if __name__ == '__main__':
 
     roi = stored['roi']
     horizontal = stored['horizontal']
+    film_format = stored['film_format']
     edgeRef = stored['edge_ref'] if horizontal else None
     if horizontal and edgeRef is None:
         print('.... measuring the normal position of the hole edge')
-        edgeRef, found, tried = measureEdgeRef([t[0] for t in tasks], roi)
+        edgeRef, found, tried = measureEdgeRef([t[0] for t in tasks], roi,
+                                               film_format=film_format)
         if edgeRef is None:
             print('.... WARNING   : edge found in %d of %d frames only' % (found, tried))
     for line in summaryLines(tasks, scenes, emptyDirs, stale, mode, align, roi=roi,
-                             horizontal=horizontal, edgeRef=edgeRef):
+                             horizontal=horizontal, edgeRef=edgeRef,
+                             film_format=film_format):
         print(line)
     for t in tasks:
-        t += [align, roi, edgeRef]
+        t += [align, roi, edgeRef, film_format]
 
     print()
 
@@ -537,7 +552,8 @@ if __name__ == '__main__':
     print('***** done: %d processed, %d failed' % (done - len(errors), len(errors)))
 
     writeRunLog(outputDir, inputDir, mode, align, scenes, done, errors, stale,
-                (time_msec() - pStart) / 1000, roi=roi, edgeRef=edgeRef)
+                (time_msec() - pStart) / 1000, roi=roi, edgeRef=edgeRef,
+                film_format=film_format)
 
     if errors:
         print()
