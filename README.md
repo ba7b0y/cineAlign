@@ -4,16 +4,10 @@
 
 **cineAlign** aligns scanned reversal-film frames to the sprocket hole and optionally applies colour LUTs. Full documentation for the base program (Super 8 workflow, I/O, colour, installation, licence) is on **`main`** — use that README if you are not testing R8.
 
-![cineAlignQt with real data](images/01-cineAlignQt.png)
+
 
 ## What changed in this branch
-
-| Area | On `main` | Here (`2.5-r8`) |
-|---|---|---|
-| Film formats | Super 8 (S8) only | S8 **unchanged** + **Regular 8 (R8)** stabilisation |
-| S8 compatibility | — | Defaults, detection, and old `cineAlign.json` files without `film_format` behave exactly as before |
-
-**Regular 8 detection** (`sprocketDetectFast.py`):
+**Regular 8 detection**:
 
 - The search area (ROI) must contain **two perforation holes**, one above the other.
 - **Vertical align:** reference is the centre of the **gap** between the **bottom edge of the upper hole** and the **top edge of the lower hole** (the dark band between the two bright holes in the ROI).
@@ -23,7 +17,6 @@
 **Format selection & persistence:**
 
 - **cineAlignQt:** **film** drop-down — **Super 8** or **Regular 8** (stored when you save alignment with the material).
-- **cineAlign.py / `_cineAlign/cineAlign.json`:** field `film_format` — `S8` or `R8`; omitted or unknown values default to S8. Batch runs and `cineAlign_run.json` include the format when alignment is enabled.
 
 ## Quick start
 
