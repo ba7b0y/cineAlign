@@ -1283,7 +1283,9 @@ class Main(QMainWindow):
             self.cb_film.setCurrentIndex(idx)
             self.cb_film.blockSignals(False)
         if save and self.input:
-            self.plot.data = {}
+            self.plot.data.reset()
+            self.plot.update()
+            self.zoom.update()
             self.href, self._ref_roi = None, None
             self._save_align()
             self._show_plan()

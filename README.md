@@ -38,7 +38,7 @@ For **Super 8**, leave **film** on **Super 8** and cover a **single** hole — s
 
 ## Status
 
-Version **2.6-r8** — branch-specific work in progress. **No support is promised.** Bug reports are welcome.
+Version **2.6-r8** — branch-specific work in progress.
 
 
 ## Licence
