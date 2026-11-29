@@ -1,6 +1,6 @@
 # cineAlign — Regular 8 branch
 
-> **Branch & version:** You are on **`feature/regular-8-support`**, not `main`. Application version is **`2.6-r8`** (the `-r8` suffix marks this Regular 8 development line; upstream release is **2.5** on `main`).
+> **Branch & version:** You are on **`feature/regular-8-support`**, not `main`. Application version is **`2.6-r8`** (the `-r8` suffix marks this Regular 8 development line; upstream release is **2.6** on `main`).
 
 **cineAlign** aligns scanned reversal-film frames to the sprocket hole and optionally applies colour LUTs. Full documentation for the base program (Super 8 workflow, I/O, colour, installation, licence) is on **`main`** — use that README if you are not testing R8.
 
@@ -32,13 +32,13 @@ python cineAlignQt.py
 2. In the alignment panel, set **film** to **Regular 8**.
 3. Drag the search area so **two consecutive holes** lie inside it, stacked vertically, with the dark strip between them visible.
 4. Press **space** to preview detection frame by frame; check the detection readout.
-5. **Start** when satisfied. The chosen format is saved in `_cineAlign/cineAlign.json` with the ROI and alignment switches.
+5. **Start** when satisfied. The chosen format is saved in `_cineAlign/cineAlign.json` with the ROI and alignment switches. During the run, the window shows each frame just written (about once a second), stays on **Result**, and the shift plot updates as frames are processed.
 
 For **Super 8**, leave **film** on **Super 8** and cover a **single** hole — same as on `main`.
 
 ## Status
-Version **2.6-r8** — branch-specific work in progress.
-This is version 2.6: working software that one person uses on his own films, published in the hope that it is useful to others.
+
+Version **2.6-r8** — branch-specific work in progress. **No support is promised.** Bug reports are welcome.
 
 
 ## Licence
