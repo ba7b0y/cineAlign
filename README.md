@@ -1,98 +1,52 @@
-# cineAlign — Aligning Film Scans in Position and Colour
+# cineAlign — Regular 8 branch
+
+> **Branch & version:** You are on **`feature/regular-8-support`**, not `main`. Application version is **`2.5-r8`** (the `-r8` suffix marks this Regular 8 development line; upstream release is **2.5** on `main`).
+
+**cineAlign** aligns scanned reversal-film frames to the sprocket hole and optionally applies colour LUTs. Full documentation for the base program (Super 8 workflow, I/O, colour, installation, licence) is on **`main`** — use that README if you are not testing R8.
 
 ![cineAlignQt with real data](images/01-cineAlignQt.png)
 
-*cineAlignQt — the search area on the sprocket hole, and the shift found for every frame of the reel.*
+## What changed in this branch
 
-cineAlign brings the frames of a film scan into line in two respects: where the picture sits, and what its colours are.
+| Area | On `main` | Here (`2.5-r8`) |
+|---|---|---|
+| Film formats | Super 8 (S8) only | S8 **unchanged** + **Regular 8 (R8)** stabilisation |
+| S8 compatibility | — | Defaults, detection, and old `cineAlign.json` files without `film_format` behave exactly as before |
 
-A film scanner rarely places two frames at exactly the same position. What stays fixed relative to the picture is the sprocket hole, and on an overscanned frame it is in the scan. cineAlign finds the hole in every frame and shifts the frame so that the hole always sits at the same place.
+**Regular 8 detection** (`sprocketDetectFast.py`):
 
-The vertical position comes from the centre of the hole. Sideways the hole is only an approximation: in Super 8 the lateral reference is the film edge opposite the perforation, and hardly any scanner records that edge. The hole is what a scan has to offer, so the horizontal alignment uses the edge of the hole that faces the picture. It is optional and switched off by default, and the two directions are switched independently. It helps where the film moves sideways in the scan, for instance at rough splices, where it is pushed aside in the gate for a few frames.
+- The search area (ROI) must contain **two perforation holes**, one above the other.
+- **Vertical align:** reference is the centre of the **gap** between the **bottom edge of the upper hole** and the **top edge of the lower hole** (the dark band between the two bright holes in the ROI).
+- **Horizontal align (optional):** the **right edge is measured inside the perforated holes**, not in the dark gap. Same optional horizontal switch as S8.
+- Hole spacing is derived from what is visible in the ROI, so detection supports a **dynamic ROI height** as you resize the search box on the frame.
 
-Frames are moved by whole pixels and are not resampled.
+**Format selection & persistence:**
 
-Detection calibrates itself on every frame: the open hole is the brightest thing in the search area, and its own brightness is the reference. Exposure and tone mapping of the scan therefore do not matter. A fibre lying across the hole is bridged, and where the upper edge of a hole is torn, the centre is taken from the lower edge.
+- **cineAlignQt:** **film** drop-down — **Super 8** or **Regular 8** (stored when you save alignment with the material).
+- **cineAlign.py / `_cineAlign/cineAlign.json`:** field `film_format` — `S8` or `R8`; omitted or unknown values default to S8. Batch runs and `cineAlign_run.json` include the format when alignment is enabled.
 
-> **Note:** cineAlign needs reversal film. The hole is found because the film around it is dark; on negative film, or on any film with a clear base in the perforation band, the method does not work.
+## Quick start
 
-In the same pass the primary colour correction is applied, if LUTs are available: a LUT for the whole film, and separate LUTs for the parts of it that need a different correction. Otherwise only the registration to the sprocket hole is performed.
-
-cineAlign is one of the cineTools, next to [cineFlow](https://github.com/cpixip/cineFlow) and [cineColor](https://github.com/cpixip/cineColor).
-
-## The two programs
-
-| | |
-|---|---|
-| **cineAlignQt.py** | the program with a window. Shows the material, lets you place the search area on the sprocket hole, shows what is found in each frame and the shift over the whole reel, and starts the run. |
-| **cineAlign.py** | the same run from the console, without a window. It uses the search area and the switches that cineAlignQt stored with the material. |
-
-## What goes in, what comes out
-
-Input is a folder of frames scanned from reversal film — TIFF, PNG or JPG, 8 or 16 bit — either directly in the folder or in one level of scene folders, which are mirrored in the output.
-
-The frame number is read from the digits at the end of the file name, and the output carries it: `Scene00000955.tif` becomes `SPR_00000955.tif`. Output is always TIFF, at the bit depth of the input.
-
-Two small files are written besides the frames:
-
-- `_cineAlign/cineAlign.json` in the input folder — the search area and the two alignment switches (vertical, horizontal). They belong to the material, since they depend on how it was scanned.
-- `cineAlign_run.json` in the output folder — what the run did: search area, alignment, LUTs, number of frames.
-
-## Colour
-
-While writing, cineAlign applies a LUT if it finds one next to the material: `csample.cube` in the input folder or in its sub-folder `_LUT`. A file named `csample_<first>-<last>.cube` replaces it for the frames in that range.
-
-These files are what [cineColor](https://github.com/cpixip/cineColor) writes. Any other 1D LUT in `.cube` format will do as well:
-
-```
-LUT_1D_SIZE 1024
-LUT_1D_INPUT_RANGE 0.0 1.0
-0.000000 0.000000 0.000000
-...
-```
-
-`DOMAIN_MIN` / `DOMAIN_MAX` are understood as well. The LUT maps code values to code values, channel by channel. 3D LUTs are not supported, and the run stops before the first frame if it meets one.
-
-## Installation
-
-cineAlign is a set of Python scripts; put them in one folder. It needs Python 3.11 or newer and three packages:
-
-```
-pip install numpy opencv-python PyQt5
-```
-
-| package | used for |
-|---|---|
-| `numpy` | all the arithmetic |
-| `opencv-python` | reading and writing the frames, shifting them |
-| `PyQt5` | the window of cineAlignQt; `cineAlign.py` runs without it |
-
-Then start it:
+Same dependencies as on `main` (Python 3.11+, `numpy`, `opencv-python`, `PyQt5`). From this folder:
 
 ```
 python cineAlignQt.py
 ```
 
-## A first run
+## Quick usage (Regular 8)
 
-1. Drop the folder with your frames on the window and name an output folder. With 50000 frames, reading the folder takes a little while.
-2. Place the search area on the sprocket hole: drag its edges, or drag inside it to move it. For horizontal alignment it has to lie inside the hole, with its right border left of the hole's edge.
-3. Press the space bar: the reel plays, and you see the detected sprocket position frame by frame. Pressing space again stops it. The lines in the picture show what is found in the current frame, the plot below shows the shift of every frame visited so far. Keys `1` and `2` switch between the frame as scanned and the frame as it will be written.
-4. Press **Start**. The output folder is shown once more for confirmation, then every frame is written.
+1. Open your scan folder in **cineAlignQt** as usual.
+2. In the alignment panel, set **film** to **Regular 8**.
+3. Drag the search area so **two consecutive holes** lie inside it, stacked vertically, with the dark strip between them visible.
+4. Press **space** to preview detection frame by frame; check the detection readout.
+5. **Start** when satisfied. The chosen format is saved in `_cineAlign/cineAlign.json` with the ROI and alignment switches.
 
-The line at the bottom of the window lists the keys.
+For **Super 8**, leave **film** on **Super 8** and cover a **single** hole — same as on `main`.
 
 ## Status
 
-This is version 2.5: working software that one person uses on his own films, published in the hope that it is useful to others.
-
-**No support is promised.** Bug reports are welcome and will be read.
+Version **2.5-r8** — branch-specific work in progress. **No support is promised.** Bug reports are welcome.
 
 ## Licence
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
-
-Commercial licences are available for use cases the GPL does not cover.
-Enquiries: license@pixelcircus.com
-
-Copyright (C) 2026 Dr. R. Henkel
+GPL-3.0-or-later. See [LICENSE](LICENSE). Commercial licences: license@pixelcircus.com — Copyright (C) 2026 Dr. R. Henkel.
