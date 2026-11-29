@@ -30,7 +30,7 @@ from readImage          import readImage
 from write16            import writeTIF16
 from cubeLut            import CubeLut
 
-VERSION          = '2.5'
+VERSION          = '2.5-r8'
 
 defaultDir       = '.'
 saveDir          = '02_SPR'

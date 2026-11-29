@@ -44,7 +44,7 @@ import inspect
 _old = []
 if not all(hasattr(ca, n) for n in ("loadRoi", "saveRoi", "summaryLines", "progressLine", "ROI_DEFAULT",
                                         "SHIFT_LOG", "IGNORED_DIRS", "loadAlign", "measureEdgeRef", "EDGE_METHOD")) \
-        or tuple(int(v) for v in str(getattr(ca, "VERSION", "0")).split(".")[:2]) < (2, 5):
+        or tuple(int(v) for v in str(getattr(ca, "VERSION", "0")).split("-", 1)[0].split(".")[:2]) < (2, 5):
     _old.append("cineAlign.py (the version that came with cineAlignQt is needed, found %s)"
                 % getattr(ca, "VERSION", "?"))
 if not all(n in inspect.signature(sprocketDetectFast).parameters
